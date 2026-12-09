@@ -1,0 +1,17 @@
+{
+  "name": "ingilizce-notifications",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.mjs",
+  "scripts": {
+    "check": "node --check index.mjs && node --test rules.test.mjs && node -e \"import('./index.mjs')\""
+  },
+  "dependencies": {
+    "firebase-admin": "^14.4.0",
+    "firebase-functions": "^7.1.0",
+    "web-push": "3.6.7"
+  }
+}
