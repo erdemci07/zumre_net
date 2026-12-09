@@ -1,0 +1,63 @@
+name: Deploy English Notifications
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ingilizce_notifications/**'
+      - 'firebase.ingilizce-notifications.json'
+      - '.github/workflows/deploy-ingilizce-notifications.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ingilizce_notifications/**'
+      - 'firebase.ingilizce-notifications.json'
+      - '.github/workflows/deploy-ingilizce-notifications.yml'
+permissions:
+  contents: read
+concurrency:
+  group: english-notifications-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Verify isolated English backend
+        working-directory: ingilizce_notifications
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run check
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ENABLE_INGILIZCE_NOTIFICATIONS_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/542741706921/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-actions-hosting@zumrenet-657e1.iam.gserviceaccount.com
+      - name: Install English backend dependencies
+        working-directory: ingilizce_notifications
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Lock down only English named database
+        run: npx --yes firebase-tools@15.32.0 deploy --config firebase.ingilizce-notifications.json --only firestore:rules --project zumrenet-657e1 --non-interactive
+      - name: Deploy only English Functions codebase
+        run: npx --yes firebase-tools@15.32.0 deploy --config firebase.ingilizce-notifications.json --only functions:ingilizce-notifications --project zumrenet-657e1 --non-interactive
+      - name: Check public API
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 https://us-central1-zumrenet-657e1.cloudfunctions.net/ingilizcePushApi | jq -e '.vapidPublicKey | type == "string" and length > 0' >/dev/null
