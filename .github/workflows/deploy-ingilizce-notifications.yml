@@ -54,8 +54,8 @@ jobs:
       - name: Install English backend dependencies
         working-directory: ingilizce_notifications
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Lock down only English named database
-        run: npx --yes firebase-tools@15.32.0 deploy --config firebase.ingilizce-notifications.json --only firestore:rules --project zumrenet-657e1 --non-interactive
+      # Named database rules are published once by the project administrator.
+      # Do not grant the shared deployer project-wide Rules administration.
       - name: Deploy only English Functions codebase
         run: npx --yes firebase-tools@15.32.0 deploy --config firebase.ingilizce-notifications.json --only functions:ingilizce-notifications --project zumrenet-657e1 --non-interactive
       - name: Check public API
