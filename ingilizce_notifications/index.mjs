@@ -133,3 +133,7 @@ export const dispatchIngilizceReminders=onSchedule({...base,
       console.warn('English push dispatch failed')
   }
 })
+
+import { studyHandler } from './study.mjs'
+const studyKey=defineSecret('INGILIZCE_STUDY_ACCESS_KEY')
+export const ingilizceStudyApi=onRequest({...base,invoker:'public',memory:'512MiB',timeoutSeconds:60,secrets:[studyKey]},studyHandler(db,studyKey))

@@ -1,0 +1,11 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {authorized,validRequest,validPack,mergeQuestions,mergeProgress} from './study.mjs'
+const q={schemaVersion:1,id:'yokdil-fen-2019-2-01',source:{kind:'archive',sessionId:'yokdil-fen-2019-2',number:1},type:'grammar',difficulty:'foundation',topics:['test'],stem:'Test _____.',options:['A','B','C','D','E'].map(id=>({id,text:id,explanationTr:'örnek'})),answer:'A',explanationTr:'örnek',translationTr:'örnek',miniLessonTr:'örnek',strategyTr:'örnek',vocabulary:[{word:'test',partOfSpeech:'isim',meaningTr:'örnek',family:[],exampleEn:'test',exampleTr:'örnek'}],review:{status:'draft'}}
+const pack={version:1,title:'Test',questions:[q],answerKey:{[q.id]:'A'}}
+const request={revision:-1,seedAttempts:{},changes:{},seedDays:{},days:{}}
+test('only exact high entropy bearer authorizes',()=>{const key='a'.repeat(64);assert.equal(authorized('Bearer '+key,key),true);assert.equal(authorized('Bearer '+key,'b'.repeat(64)),false);assert.equal(authorized('Bearer 1234','1234'),false)})
+test('validates source and key',()=>{assert.equal(validPack(pack),true);assert.equal(validPack({...pack,answerKey:{[q.id]:'B'}}),false);assert.equal(validPack({...pack,questions:[{...q,source:{...q.source,number:81}}]}),false)})
+test('rejects malformed progress and dates',()=>{assert.equal(validRequest(request),true);assert.equal(validRequest({...request,changes:{bad:'A'}}),false);assert.equal(validRequest({...request,days:{'2026-02-30':['words']}}),false)})
+test('merges idempotently and rejects conflicts',()=>{assert.equal(mergeQuestions([],[q]).writes.length,1);assert.equal(mergeQuestions([q],[q]).writes.length,0);assert.throws(()=>mergeQuestions([q],[{...q,answer:'B'}]),/conflict/)})
+test('migration does not overwrite cloud; explicit edit does',()=>{const old={attempts:{[q.id]:'B'},days:{'2026-12-12':['words']}};assert.deepEqual(mergeProgress(old,{...request,seedAttempts:{[q.id]:'A'},seedDays:{'2026-12-12':[]}}),old);assert.deepEqual(mergeProgress(old,{...request,changes:{[q.id]:'C'},days:{'2026-12-12':[]}}),{attempts:{[q.id]:'C'},days:{'2026-12-12':[]}})})
