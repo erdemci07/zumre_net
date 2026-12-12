@@ -4,14 +4,15 @@ import { defineSecret } from 'firebase-functions/params'
 import { onRequest } from 'firebase-functions/v2/https'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
 import webpush from 'web-push'
-import { digest, matchesSecret, validToken, validSubscription, turkeyDay, canTest, canDispatch } from './rules.mjs'
+import { digest, matchesSecret, validToken, validSubscription, turkeyDay, canTest, canDispatch, canRegister, MAX_DEVICES } from './rules.mjs'
 
 const app = initializeApp({projectId:'zumrenet-657e1'})
 const db = getFirestore(app, 'ingilizce-notifications')
-const device = db.collection('push').doc('student')
+const devices = db.collection('push')
+const legacy = devices.doc('student')
+const registrationLimit = db.collection('pushControl').doc('registration')
 const publicKey = defineSecret('INGILIZCE_PUSH_VAPID_PUBLIC')
 const privateKey = defineSecret('INGILIZCE_PUSH_VAPID_PRIVATE')
-const pairing = defineSecret('INGILIZCE_PUSH_PAIRING_CODE')
 const origins = new Set(['https://ingilizce-07.web.app','https://ingilizce-07.firebaseapp.com'])
 const runtime = 'ingilizce-notifications@zumrenet-657e1.iam.gserviceaccount.com'
 const base = {region:'us-central1',memory:'256MiB',timeoutSeconds:30,maxInstances:1,serviceAccount:runtime}
@@ -35,22 +36,22 @@ async function send(subscription, test) {
     data:{link:'/',kind:test?'test':'daily'},
   }),{TTL:test?120:3600,urgency:'normal',timeout:10000})
 }
-async function removeExpired(hash, endpoint) {
+async function removeExpired(device, hash, endpoint) {
   await db.runTransaction(async tx => {
     const snap = await tx.get(device)
     if (snap.exists && matchesSecret(snap.data().hash,hash) &&
         snap.data().subscription.endpoint === endpoint) tx.delete(device)
   })
 }
-async function deliver(data,test) {
+async function deliver(device,data,test) {
   try { await send(data.subscription,test); return true }
   catch(e) {
     console.warn('English push failed',{status:Number(e.statusCode)||0})
-    if (e.statusCode===404 || e.statusCode===410) await removeExpired(data.hash,data.subscription.endpoint)
+    if (e.statusCode===404 || e.statusCode===410) await removeExpired(device,data.hash,data.subscription.endpoint)
     return false
   }
 }
-export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[publicKey,privateKey,pairing]},async(req,res)=>{
+export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[publicKey,privateKey]},async(req,res)=>{
   if (!cors(req,res)) return error(res,403,'Bu siteye izin yok.')
   if (req.method==='OPTIONS') return res.status(204).end()
   if (req.method==='GET') return res.json({vapidPublicKey:publicKey.value()})
@@ -60,34 +61,53 @@ export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[pub
     if (!b || typeof b!=='object' || Array.isArray(b) || JSON.stringify(b).length>10000 ||
         !validToken(b.deviceSecret)) return error(res,400,'Geçersiz istek.')
     const hash=digest(b.deviceSecret)
+    const device=devices.doc(hash)
     if (b.action==='subscribe') {
-      if (!validToken(b.pairingCode) || !matchesSecret(digest(b.pairingCode),digest(pairing.value())))
-        return error(res,403,'Eşleştirme kodu geçersiz.')
       if (!validSubscription(b.subscription)) return error(res,400,'Abonelik geçersiz.')
-      await db.runTransaction(async tx=>{
-        const old=(await tx.get(device)).data()||{}
+      const outcome=await db.runTransaction(async tx=>{
+        const current=await tx.get(device)
+        const old=await tx.get(legacy)
+        const migrating=!current.exists && old.exists && matchesSecret(old.data().hash,hash)
+        const existing=current.exists ? current.data() : migrating ? old.data() : null
+        const duplicates=await tx.get(devices.where('subscription.endpoint','==',b.subscription.endpoint).limit(2))
+        if (duplicates.docs.some(d=>d.id!==device.id && !(migrating && d.id===legacy.id)))
+          return 'duplicate'
+        if (!existing) {
+          const all=await tx.get(devices.limit(MAX_DEVICES))
+          const limit=await tx.get(registrationLimit)
+          const today=turkeyDay(new Date())
+          const state=limit.data()||{}
+          const count=state.day===today ? state.count : 0
+          if (!canRegister(all.size,count)) return 'limited'
+          tx.set(registrationLimit,{day:today,count:count+1})
+        }
         tx.set(device,{hash,subscription:{endpoint:b.subscription.endpoint,
           keys:{p256dh:b.subscription.keys.p256dh,auth:b.subscription.keys.auth}},
-          lastTestAt:old.lastTestAt??null,lastDay:old.lastDay??null})
+          lastTestAt:existing?.lastTestAt??null,lastDay:existing?.lastDay??null})
+        if (migrating) tx.delete(legacy)
+        return 'ok'
       })
+      if (outcome==='duplicate') return error(res,409,'Bu tarayıcı aboneliği başka bir cihaz anahtarına bağlı.')
+      if (outcome==='limited') return error(res,429,'Yeni cihaz kayıt sınırına ulaşıldı. Daha sonra tekrar dene.')
       return res.json({ok:true})
     }
     if (!['unsubscribe','test','status'].includes(b.action)) return error(res,400,'Bilinmeyen işlem.')
     const result=await db.runTransaction(async tx=>{
-      const snap=await tx.get(device)
+      let snap=await tx.get(device)
+      if (!snap.exists) snap=await tx.get(legacy)
       if (!snap.exists || !matchesSecret(snap.data().hash,hash)) return {status:403}
       const data=snap.data()
-      if (b.action==='unsubscribe') tx.delete(device)
+      if (b.action==='unsubscribe') tx.delete(snap.ref)
       if (b.action==='test') {
         const now=Date.now()
         if (!canTest(data.lastTestAt??undefined,now)) return {status:429}
-        tx.update(device,{lastTestAt:now})
+        tx.update(snap.ref,{lastTestAt:now})
       }
-      return {status:200,data}
+      return {status:200,data,ref:snap.ref}
     })
     if (result.status===403) return error(res,403,'Cihaz eşleştirilmemiş.')
     if (result.status===429) return error(res,429,'Bir dakika bekleyin.')
-    if (b.action==='test' && !(await deliver(result.data,true))) return error(res,502,'Push sağlayıcısı bildirimi kabul etmedi.')
+    if (b.action==='test' && !(await deliver(result.ref,result.data,true))) return error(res,502,'Push sağlayıcısı bildirimi kabul etmedi.')
     return res.json({ok:true})
   } catch(e) {
     console.error('English push API failed',{code:typeof e.code==='number'?e.code:0})
@@ -95,14 +115,21 @@ export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[pub
   }
 })
 export const dispatchIngilizceReminders=onSchedule({...base,
-  schedule:'0 19 * * *',timeZone:'Europe/Istanbul',retryCount:0,
+  schedule:'0 19 * * *',timeZone:'Europe/Istanbul',retryCount:0,timeoutSeconds:120,
   secrets:[publicKey,privateKey]},async()=>{
   const today=turkeyDay(new Date())
-  const data=await db.runTransaction(async tx=>{
-    const snap=await tx.get(device)
-    if (!snap.exists || !canDispatch(snap.data().lastDay,today)) return null
-    tx.update(device,{lastDay:today})
-    return snap.data()
-  })
-  if (data) await deliver(data,false)
+  const snapshot=await devices.limit(MAX_DEVICES).get()
+  for (let i=0;i<snapshot.docs.length;i+=5) {
+    const results=await Promise.allSettled(snapshot.docs.slice(i,i+5).map(async entry=>{
+      const data=await db.runTransaction(async tx=>{
+        const snap=await tx.get(entry.ref)
+        if (!snap.exists || !canDispatch(snap.data().lastDay,today)) return null
+        tx.update(entry.ref,{lastDay:today})
+        return snap.data()
+      })
+      if (data) await deliver(entry.ref,data,false)
+    }))
+    for (const result of results) if (result.status==='rejected')
+      console.warn('English push dispatch failed')
+  }
 })
