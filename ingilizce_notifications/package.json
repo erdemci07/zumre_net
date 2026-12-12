@@ -7,7 +7,7 @@
   },
   "main": "index.mjs",
   "scripts": {
-    "check": "node --check index.mjs && node --test rules.test.mjs && node -e \"import('./index.mjs')\""
+    "check": "node --check index.mjs && node --check study.mjs && node --test rules.test.mjs study.test.mjs && node -e \"import('./index.mjs')\""
   },
   "dependencies": {
     "firebase-admin": "^14.4.0",

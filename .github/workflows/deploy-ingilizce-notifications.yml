@@ -61,3 +61,7 @@ jobs:
       - name: Check public API
         run: |
           curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 https://us-central1-zumrenet-657e1.cloudfunctions.net/ingilizcePushApi | jq -e '.vapidPublicKey | type == "string" and length > 0' >/dev/null
+      - name: Check study API denies unauthenticated access
+        run: |
+          status=$(curl --silent --show-error --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' https://us-central1-zumrenet-657e1.cloudfunctions.net/ingilizceStudyApi)
+          test "$status" = 401
