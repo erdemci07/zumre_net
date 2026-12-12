@@ -33,3 +33,8 @@ export function turkeyDay(now) {
 }
 export const canTest = (last, now) => !Number.isFinite(last) || now - last >= 60_000
 export const canDispatch = (lastDay, today) => lastDay !== today
+
+// Bound public registration costs; existing devices can renew without consuming a slot.
+export const MAX_DEVICES = 20
+export const MAX_NEW_PER_DAY = 8
+export const canRegister = (active, daily) => Number.isInteger(active) && active >= 0 && active < MAX_DEVICES && Number.isInteger(daily) && daily >= 0 && daily < MAX_NEW_PER_DAY

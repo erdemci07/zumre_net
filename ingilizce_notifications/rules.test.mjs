@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { digest, matchesSecret, validToken, validSubscription, turkeyDay, canTest, canDispatch } from './rules.mjs'
+import { digest, matchesSecret, validToken, validSubscription, turkeyDay, canTest, canDispatch, canRegister } from './rules.mjs'
 const keys = { p256dh: Buffer.alloc(65, 4).toString('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') }
-test('device and pairing token validation', () => {
+test('automatic device token validation', () => {
   assert.equal(validToken('a'.repeat(64)), true)
   assert.equal(validToken('x'.repeat(64)), false)
   assert.equal(matchesSecret(digest('a'), digest('a')), true)
@@ -30,4 +30,12 @@ test('test and daily dispatch limits', () => {
   assert.equal(canTest(0, 60000), true)
   assert.equal(canDispatch('2026-12-09','2026-12-09'), false)
   assert.equal(canDispatch('2026-12-09','2026-12-10'), true)
+})
+
+test('bounded public registrations', () => {
+  assert.equal(canRegister(0,0),true)
+  assert.equal(canRegister(19,7),true)
+  assert.equal(canRegister(20,0),false)
+  assert.equal(canRegister(0,8),false)
+  assert.equal(canRegister(0,-1),false)
 })
