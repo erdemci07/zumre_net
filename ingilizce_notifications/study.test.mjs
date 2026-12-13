@@ -9,3 +9,37 @@ test('validates source and key',()=>{assert.equal(validPack(pack),true);assert.e
 test('rejects malformed progress and dates',()=>{assert.equal(validRequest(request),true);assert.equal(validRequest({...request,changes:{bad:'A'}}),false);assert.equal(validRequest({...request,days:{'2026-02-30':['words']}}),false)})
 test('merges idempotently and rejects conflicts',()=>{assert.equal(mergeQuestions([],[q]).writes.length,1);assert.equal(mergeQuestions([q],[q]).writes.length,0);assert.throws(()=>mergeQuestions([q],[{...q,answer:'B'}]),/conflict/)})
 test('migration does not overwrite cloud; explicit edit does',()=>{const old={attempts:{[q.id]:'B'},days:{'2026-12-12':['words']}};assert.deepEqual(mergeProgress(old,{...request,seedAttempts:{[q.id]:'A'},seedDays:{'2026-12-12':[]}}),old);assert.deepEqual(mergeProgress(old,{...request,changes:{[q.id]:'C'},days:{'2026-12-12':[]}}),{attempts:{[q.id]:'C'},days:{'2026-12-12':[]}})})
+
+import {issue,redeem,device,reminder,journal,validLog} from './coach.mjs'
+test('invitation expires, cannot be reused, does not grant owner authority',async()=>{
+ let record
+ const ref={set:v=>{record=v}}
+ const db={runTransaction:fn=>fn({get:()=>({data:()=>record}),update:(_,v)=>Object.assign(record,v)})}
+ const key='f'.repeat(64),{code}=await issue(ref,key)
+ assert.equal(await redeem(db,ref,key,'d'.repeat(64)),null)
+ const {credential}=await redeem(db,ref,key,code)
+ assert.equal(await redeem(db,ref,key,code),null)
+ assert.equal(device('Bearer '+credential,key),true)
+ assert.equal(device('Bearer '+credential,'c'.repeat(64)),false)
+ assert.equal(authorized('Bearer '+credential,key),false)
+ const next=await issue(ref,key)
+ record.expires=1
+ assert.equal(await redeem(db,ref,key,next.code),null)
+})
+test('personalized reminders respect time and completion',()=>{
+ const s={hour:8,day:'2026-12-13',due:5,done:[]}
+ assert.equal(reminder(s,s.day,19),null)
+ assert.match(reminder(s,s.day,8),/5 kart/)
+ s.done=['grammar','words','review','reading','questions']
+ assert.equal(reminder(s,s.day,8),null)
+ assert.equal(reminder(null,s.day,8),null)
+})
+test('second client downloads only missing pages',async()=>{
+ const db={collection:()=>({doc:id=>id})},meta={},store={}
+ const tx={get:id=>({data:()=>store[id]}),create:(id,d)=>{store[id]=d},set:(_,d)=>Object.assign(meta,d)}
+ const events=[[Date.now()+'-' + crypto.randomUUID(),'2026-12-13','rate','river','3']]
+ assert.ok(validLog({cursor:0,events}))
+ assert.equal((await journal(db,tx,meta,{cursor:0,events})).cursor,1)
+ assert.deepEqual((await journal(db,tx,meta,{cursor:0,events:[]})).events,events)
+ assert.deepEqual((await journal(db,tx,meta,{cursor:1,events:[]})).events,[])
+})

@@ -1,0 +1,2 @@
+# İngilizce Koçum · backend
+ENG-002H ve ENG-009 için study.mjs, coach.mjs, index.mjs ve study.test.mjs değişti. Davetler beş dakika geçerli ve tek kullanımlık. Ana anahtarla yetkilendirilen cihaz davet oluşturur. Yetki anahtarının döndürülmesi davetleri ve cihaz erişimlerini geçersiz kılar. Öğrenme geçmişi studyLog içinde eklemeli tutulur. Bildirimler yalnız doğrulanan cihazda kişiselleşir. İstanbul saatine göre günde en çok bir plan hatırlatması gönderilir. Yerel 14 test geçti. WIF dağıtımı ve gerçek cihazlar ayrıca doğrulanmalı.

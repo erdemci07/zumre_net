@@ -1,3 +1,4 @@
+import {reminder} from './coach.mjs'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { defineSecret } from 'firebase-functions/params'
@@ -27,12 +28,12 @@ function cors(req,res) {
   res.set('Access-Control-Allow-Headers','Content-Type')
   return true
 }
-async function send(subscription, test) {
+async function send(subscription, test, body) {
   if (!validSubscription(subscription)) throw new Error('Invalid stored subscription')
   webpush.setVapidDetails('https://ingilizce-07.web.app',publicKey.value(),privateKey.value())
   return webpush.sendNotification(subscription,JSON.stringify({
     notification:{title:test?'İngilizce Koçum · Deneme':'İngilizce Koçum',
-      body:test?'Bildirim bağlantın hazır.':'Bugünkü YDS / YÖKDİL çalışmana başlama zamanı!'},
+      body:test?'Bildirim bağlantın hazır.':body},
     data:{link:'/',kind:test?'test':'daily'},
   }),{TTL:test?120:3600,urgency:'normal',timeout:10000})
 }
@@ -43,8 +44,8 @@ async function removeExpired(device, hash, endpoint) {
         snap.data().subscription.endpoint === endpoint) tx.delete(device)
   })
 }
-async function deliver(device,data,test) {
-  try { await send(data.subscription,test); return true }
+async function deliver(device,data,test,body) {
+  try { await send(data.subscription,test,body); return true }
   catch(e) {
     console.warn('English push failed',{status:Number(e.statusCode)||0})
     if (e.statusCode===404 || e.statusCode===410) await removeExpired(device,data.hash,data.subscription.endpoint)
@@ -115,19 +116,24 @@ export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[pub
   }
 })
 export const dispatchIngilizceReminders=onSchedule({...base,
-  schedule:'0 19 * * *',timeZone:'Europe/Istanbul',retryCount:0,timeoutSeconds:120,
+  schedule:'0 * * * *',timeZone:'Europe/Istanbul',retryCount:0,timeoutSeconds:120,
   secrets:[publicKey,privateKey]},async()=>{
   const today=turkeyDay(new Date())
+  const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',hour:'2-digit',hourCycle:'h23'}).format(new Date()))
+  const summary=(await db.collection('studyControl').doc('catalog').get()).data()?.summary
+  if(hour!==19&&hour!==summary?.hour)return
   const snapshot=await devices.limit(MAX_DEVICES).get()
   for (let i=0;i<snapshot.docs.length;i+=5) {
     const results=await Promise.allSettled(snapshot.docs.slice(i,i+5).map(async entry=>{
       const data=await db.runTransaction(async tx=>{
         const snap=await tx.get(entry.ref)
         if (!snap.exists || !canDispatch(snap.data().lastDay,today)) return null
+        const body=reminder(snap.data().coach?summary:null,today,hour)
+        if(!body)return null
         tx.update(entry.ref,{lastDay:today})
-        return snap.data()
+        return {...snap.data(),body}
       })
-      if (data) await deliver(entry.ref,data,false)
+      if (data) await deliver(entry.ref,data,false,data.body)
     }))
     for (const result of results) if (result.status==='rejected')
       console.warn('English push dispatch failed')
