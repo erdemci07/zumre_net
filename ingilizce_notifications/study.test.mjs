@@ -111,3 +111,31 @@ test('public catalog reads only questions and catalog revision, never student da
  const response=await incomplete({method:'GET',query:{catalog:'1'}},{set(){},status(code){this.code=code;return this},json(data){return {status:this.code??200,data}}})
  assert.equal(response.status,503)
 })
+
+import {cleanReminderSummary,updateReminderSummary,deviceReminder} from './coach.mjs'
+test('anonymous push summaries are allowlisted and device-specific',async()=>{
+ const day='2026-12-13',a='a'.repeat(64),b='b'.repeat(64)
+ const first={day,hour:9,left:4,due:8,done:[],weak:false}
+ const second={day,hour:21,left:0,due:0,done:['words','review','grammar','questions','reading'],weak:false}
+ const store={a:{hash:a},b:{hash:b}},writes=[]
+ const tx={get:id=>({exists:!!store[id],ref:id,data:()=>store[id]}),update:(id,v)=>{writes.push(id);Object.assign(store[id],v)}}
+ const clean=cleanReminderSummary({...first,answers:{private:'A'}})
+ assert.deepEqual(clean,first)
+ assert.equal(cleanReminderSummary({...first,day:'2026-02-30'}),null)
+ assert.equal(cleanReminderSummary({...first,done:['words','words']}),null)
+ assert.equal(cleanReminderSummary({...first,hour:24}),null)
+ assert.equal(await updateReminderSummary(tx,'a','legacy',b,clean),false)
+ assert.equal(await updateReminderSummary(tx,'a','legacy',a,clean),true)
+ assert.equal(await updateReminderSummary(tx,'b','legacy',b,cleanReminderSummary(second)),true)
+ assert.equal(await updateReminderSummary(tx,'a','legacy',a,clean),true)
+ assert.deepEqual(writes,['a','b'])
+ assert.equal(await updateReminderSummary(tx,'a','legacy',a,{...clean,day:'2026-12-12'}),true)
+ assert.equal(store.a.reminderSummary.day,day)
+ assert.match(deviceReminder(store.a,second,day,9),/8 kart/)
+ assert.equal(deviceReminder(store.a,second,day,19),null)
+ assert.equal(deviceReminder(store.b,first,day,21),null)
+ assert.equal(deviceReminder(store.b,first,'2026-12-14',21),'Bugünkü çalışma planın hazır.')
+ assert.equal(deviceReminder({coach:false},first,day,9),null)
+ assert.equal(deviceReminder({coach:false},first,day,19),'Bugünkü çalışma planın hazır.')
+ assert.match(deviceReminder({coach:true},first,day,9),/8 kart/)
+})
