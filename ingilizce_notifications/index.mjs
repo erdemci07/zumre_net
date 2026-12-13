@@ -82,7 +82,7 @@ export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[pub
           if (!canRegister(all.size,count)) return 'limited'
           tx.set(registrationLimit,{day:today,count:count+1})
         }
-        tx.set(device,{hash,subscription:{endpoint:b.subscription.endpoint,
+        tx.set(device,{hash,coach:existing?.coach===true,subscription:{endpoint:b.subscription.endpoint,
           keys:{p256dh:b.subscription.keys.p256dh,auth:b.subscription.keys.auth}},
           lastTestAt:existing?.lastTestAt??null,lastDay:existing?.lastDay??null})
         if (migrating) tx.delete(legacy)

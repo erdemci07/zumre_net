@@ -10,12 +10,13 @@ export function device(header,key){
 }
 // Only the original owner may issue a link. One live invitation per workspace.
 export async function issue(ref,key){
- const code=token()
+ const nonce=randomBytes(16).toString('hex')
+ const code=nonce+sign('invite:'+nonce,key).slice(0,32)
  await ref.set({hash:sign(code,key),expires:Date.now()+300000})
  return {code}
 }
 export async function redeem(db,ref,key,code){
- if(!validToken(code)||!validToken(key))return null
+ if(!validToken(code)||!validToken(key)||code.slice(32)!==sign('invite:'+code.slice(0,32),key).slice(0,32))return null
  return db.runTransaction(async tx=>{
   const ticket=(await tx.get(ref)).data()
   if(!ticket||!(ticket.expires>Date.now())||!matchesSecret(ticket.hash,sign(code,key)))return null
@@ -28,7 +29,9 @@ const kinds=['rate','save','lesson','read','answer','reason','minutes','goal','d
 export function validLog(b){
  return Number.isSafeInteger(b.cursor)&&b.cursor>=0&&Array.isArray(b.events)&&b.events.length<=200&&
  b.events.every(e=>Array.isArray(e)&&e.length===5&&/^\d{13}-[a-f0-9-]{36}$/.test(e[0])&&/^\d{4}-\d\d-\d\d$/.test(e[1])&&kinds.includes(e[2])&&
- e.every(x=>typeof x==='string'&&x.length<=160))&&
+ e.every(x=>typeof x==='string'&&x.length<=160)&&
+ (!['hour','duration','goal','rate','minutes','answer','save'].includes(e[2])||
+ ({hour:/^(?:[0-9]|1[0-9]|2[0-3])$/,duration:/^(30|60|90|120)$/,goal:/^(5|10|15|20|25|30)$/,rate:/^[0-3]$/,minutes:/^[1-9][0-9]?$/,answer:/^[01]$/,save:/^[01]$/})[e[2]].test(e[4])))&&
  (!b.push||validToken(b.push))
 }
 // Immutable pages. Event IDs make retries and offline edits idempotent on replay.

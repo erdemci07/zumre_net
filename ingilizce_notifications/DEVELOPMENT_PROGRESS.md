@@ -1,2 +1,4 @@
 # İngilizce Koçum · backend
 ENG-002H ve ENG-009 için study.mjs, coach.mjs, index.mjs ve study.test.mjs değişti. Davetler beş dakika geçerli ve tek kullanımlık. Ana anahtarla yetkilendirilen cihaz davet oluşturur. Yetki anahtarının döndürülmesi davetleri ve cihaz erişimlerini geçersiz kılar. Öğrenme geçmişi studyLog içinde eklemeli tutulur. Bildirimler yalnız doğrulanan cihazda kişiselleşir. İstanbul saatine göre günde en çok bir plan hatırlatması gönderilir. Yerel 14 test geçti. WIF dağıtımı ve gerçek cihazlar ayrıca doğrulanmalı.
+
+PR #16 · ebcbfab sonrasında davet ön doğrulaması ve abonelik yenileme koruması eklendi. 15/15 yerel test geçti. studyHandler sahte veritabanında yanlış kaynak, kimliksiz erişim, çakışma, iki eşitleme ve geçmiş aktarımıyla denendi. Firestore doğrudan erişimi kapatan kurallarda değişiklik yok.

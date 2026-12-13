@@ -143,7 +143,7 @@ export function studyHandler(db,secret){
  pack=merged.pack;writes=merged.writes
  }
  const log=await journal(db,tx,catalog,b)
- if(b.summary&&stable(catalog.summary)!==stable(b.summary))tx.set(meta,{summary:b.summary},{merge:true})
+ if(b.summary&&!log.more&&!log.events?.length&&stable(catalog.summary)!==stable(b.summary))tx.set(meta,{summary:b.summary},{merge:true})
  if(writes.length){
  for(const q of writes)tx.set(collection.doc(q.id),q)
  revision++;tx.set(meta,{revision,ids:writes.length<=40?writes.map(q=>q.id):[]},{merge:true})

@@ -43,3 +43,42 @@ test('second client downloads only missing pages',async()=>{
  assert.deepEqual((await journal(db,tx,meta,{cursor:0,events:[]})).events,events)
  assert.deepEqual((await journal(db,tx,meta,{cursor:1,events:[]})).events,[])
 })
+
+import {studyHandler} from './study.mjs'
+test('private API round trip, incremental revision and invitation boundaries',async()=>{
+ const store=new Map()
+ const db={collection:path=>({doc:id=>path+'/'+id,limit:()=>({path})}),runTransaction:async fn=>{
+ const staging=new Map()
+ const result=await fn({
+ get:id=>{
+ assert.equal(staging.size,0)
+ if(id.path)return {docs:[...store].filter(([k])=>k.startsWith(id.path+'/')).map(([,v])=>({data:()=>v}))}
+ return {data:()=>store.get(id)}
+ },
+ set:(id,data,opt)=>staging.set(id,{...(opt?.merge?staging.get(id)??store.get(id):{}),...data}),
+ update:(id,data)=>staging.set(id,{...store.get(id),...data}),
+ create:(id,data)=>{assert.ok(!store.has(id));staging.set(id,data)}
+ })
+ for(const [k,v] of staging)store.set(k,v)
+ return result
+ }}
+ const key='9'.repeat(64),api=studyHandler(db,{value:()=>key})
+ const call=async(body,auth,origin='https://ingilizce-07.web.app')=>{
+ const res={set(){},status(code){this.code=code;return this},json(data){return {status:this.code??200,data}}}
+ return api({body,method:'POST',get:k=>k==='origin'?origin:'Bearer '+auth},res)
+ }
+ assert.equal((await call(request,'')).status,401)
+ assert.equal((await call(request,key,'https://invalid.example')).status,403)
+ const events=[[Date.now()+'-'+crypto.randomUUID(),'2026-12-13','rate','river','2']]
+ const a=await call({...request,pack,cursor:0,events},key)
+ assert.equal(a.data.revision,1)
+ const b=await call({...request,cursor:0,events:[]},key)
+ assert.deepEqual(b.data.events,events)
+ assert.equal(b.data.pack.questions.length,1)
+ const c=await call({...request,revision:1,cursor:1,events:[]},key)
+ assert.equal(c.data.pack,undefined)
+ assert.deepEqual(c.data.events,[])
+ assert.equal((await call({...request,events:[['invalid']],cursor:1},key)).status,400)
+ assert.equal((await call({...request,pack:{...pack,questions:[{...q,stem:'Conflict'}]}},key)).status,409)
+ assert.equal(store.get('studyQuestions/'+q.id).stem,q.stem)
+})
