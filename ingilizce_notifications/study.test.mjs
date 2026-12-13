@@ -82,3 +82,32 @@ test('private API round trip, incremental revision and invitation boundaries',as
  assert.equal((await call({...request,pack:{...pack,questions:[{...q,stem:'Conflict'}]}},key)).status,409)
  assert.equal(store.get('studyQuestions/'+q.id).stem,q.stem)
 })
+
+test('public catalog reads only questions and catalog revision, never student data or secrets',async()=>{
+ const ids={'2019-2':80,'2020-1':80,'2020-2':80,'2021-1':80,'2021-2':80,'2022-1':[1,8,16,33,43,51,56,61],'2022-2':[5,11,16,32,43,52,57,63],'2023-1':[5,10,15,38,45,49,58,60],'2023-2':[1,8,14,33,45,48,55,62],'2024-1':[3,12,16,31,42,49,56,63],'2024-2':[6,10,17,32,46,51,57,62],'2025-1':[4,10,15,34,45,53,57,64],'2026-1':[3,8,19,36,46,52,54,61],'2026-2':[1,9,14,36,45,51,57,61]}
+ const qs=Object.entries(ids).flatMap(([session,n])=>(typeof n==='number'?Array.from({length:n},(_,i)=>i+1):n).map(number=>{
+ const sessionId='yokdil-fen-'+session,id=sessionId+'-'+String(number).padStart(2,'0')
+ return {...q,id,source:{kind:'archive',sessionId,number},stem:'Test '+id+' _____.',privateExtra:'must not leak'}
+ }))
+ let reads=0
+ const db={collection:path=>({doc:id=>path+'/'+id,limit:()=>path}),runTransaction:fn=>fn({get:id=>{
+ reads++
+ if(id==='studyControl/catalog')return {data:()=>({revision:3,summary:{private:true}})}
+ assert.equal(id,'studyQuestions')
+ return {docs:qs.map(x=>({data:()=>x}))}
+ }})}
+ const api=studyHandler(db,{value:()=>{throw Error('secret read')}})
+ const call=async(query)=>api({method:'GET',query},{set(){},status(code){this.code=code;return this},json(data){return {status:this.code??200,data}}})
+ const a=await call({catalog:'1'})
+ assert.equal(a.status,200)
+ assert.equal(a.data.count,472)
+ assert.equal(a.data.pack.questions.length,472)
+ assert.equal(a.data.pack.questions[0].privateExtra,undefined)
+ assert.deepEqual(Object.keys(a.data).sort(),['count','pack','revision'])
+ assert.deepEqual((await call({catalog:'1',meta:'1'})).data,{count:472,revision:3})
+ assert.equal(reads,2)
+ qs.pop()
+ const incomplete=studyHandler(db,{value:()=>{throw Error('secret read')}})
+ const response=await incomplete({method:'GET',query:{catalog:'1'}},{set(){},status(code){this.code=code;return this},json(data){return {status:this.code??200,data}}})
+ assert.equal(response.status,503)
+})

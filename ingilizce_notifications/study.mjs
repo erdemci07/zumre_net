@@ -103,7 +103,44 @@ export function studyHandler(db,secret){
  const meta=db.collection('studyControl').doc('catalog')
  const progress=db.collection('studyControl').doc('student')
  const collection=db.collection('studyQuestions')
+
+ // Public catalog is read-only and isolated from student records, invitations and secrets.
+ // Coalesce concurrent cold reads and reuse the validated snapshot for two minutes.
+ let cached,loading
+ async function publicCatalog(){
+  if(cached&&cached.until>Date.now())return cached.value
+  if(!loading)loading=db.runTransaction(async tx=>{
+   const m=await tx.get(meta)
+   const docs=await tx.get(collection.limit(473))
+   const pick=(o,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]]))
+   const questions=docs.docs.map(d=>{
+    const q=d.data()
+    const out=pick(q,['schemaVersion','id','type','difficulty','topics','stem','passage','answer','explanationTr','translationTr','miniLessonTr','strategyTr','hintTr'])
+    out.source=pick(q.source,['kind','sessionId','number'])
+    out.options=q.options.map(o=>pick(o,['id','text','explanationTr']))
+    out.vocabulary=q.vocabulary.map(v=>pick(v,['word','partOfSpeech','meaningTr','family','exampleEn','exampleTr']))
+    out.review=pick(q.review,['status','reviewer','date','evidence'])
+    if(q.learning)out.learning={segments:q.learning.segments.map(x=>pick(x,['en','tr'])),steps:q.learning.steps.map(x=>pick(x,['title','text']))}
+    return out
+   })
+   const {pack}=mergeQuestions([],questions)
+   if(pack?.questions.length!==472)throw Error('incomplete catalog')
+   return {revision:m.data()?.revision??0,count:472,pack}
+  }).then(value=>{cached={value,until:Date.now()+120000};return value}).finally(()=>{loading=undefined})
+  return loading
+ }
  return async(req,res)=>{
+ if(req.method==='GET'&&req.query?.catalog==='1'){
+  res.set('Access-Control-Allow-Origin','*')
+  try{
+   const value=await publicCatalog()
+   res.set('Cache-Control','public, max-age=120, s-maxage=120')
+   return res.json(req.query.meta==='1'?{revision:value.revision,count:value.count}:value)
+  }catch{
+   res.set('Cache-Control','no-store')
+   return res.status(503).json({error:'Soru arşivi şu anda hazır değil.'})
+  }
+ }
  res.set('Cache-Control','private, no-store')
  res.set('Vary','Origin')
  const origin=req.get('origin')
