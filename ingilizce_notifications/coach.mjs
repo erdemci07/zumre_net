@@ -66,3 +66,25 @@ export function reminder(state,day,hour){
 export function validSummary(s){
  return s&&/^\d{4}-\d\d-\d\d$/.test(s.day)&&[s.left,s.due,s.hour].every(x=>Number.isInteger(x)&&x>=0&&x<=10000)&&s.hour<24&&typeof s.weak==='boolean'&&Array.isArray(s.done)&&s.done.length<=5&&s.done.every(t=>['words','review','grammar','questions','reading'].includes(t))&&JSON.stringify(s).length<300
 }
+
+// Only a small allowlisted snapshot is stored on the authenticated push device.
+// Never accept question answers, logs or another device's identity through this route.
+export function cleanReminderSummary(s){
+ if(!validSummary(s)||new Set(s.done).size!==s.done.length)return null
+ const date=new Date(s.day+'T00:00:00Z')
+ if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==s.day)return null
+ return {day:s.day,hour:s.hour,left:s.left,due:s.due,done:[...s.done].sort(),weak:s.weak}
+}
+export async function updateReminderSummary(tx,device,legacy,hash,summary){
+ let snap=await tx.get(device)
+ if(!snap.exists)snap=await tx.get(legacy)
+ if(!snap.exists||!matchesSecret(snap.data().hash,hash))return false
+ const previous=snap.data().reminderSummary
+ // Do not let a stale offline tab replace a newer day's state.
+ if(previous?.day>summary.day)return true
+ if(JSON.stringify(previous)!==JSON.stringify(summary))tx.update(snap.ref,{reminderSummary:summary})
+ return true
+}
+export function deviceReminder(data,legacySummary,day,hour){
+ return reminder(data.reminderSummary??(data.coach?legacySummary:null),day,hour)
+}

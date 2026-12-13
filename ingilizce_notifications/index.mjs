@@ -1,4 +1,4 @@
-import {reminder} from './coach.mjs'
+import {deviceReminder,cleanReminderSummary,updateReminderSummary} from './coach.mjs'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { defineSecret } from 'firebase-functions/params'
@@ -84,13 +84,20 @@ export const ingilizcePushApi = onRequest({...base,invoker:'public',secrets:[pub
         }
         tx.set(device,{hash,coach:existing?.coach===true,subscription:{endpoint:b.subscription.endpoint,
           keys:{p256dh:b.subscription.keys.p256dh,auth:b.subscription.keys.auth}},
-          lastTestAt:existing?.lastTestAt??null,lastDay:existing?.lastDay??null})
+          lastTestAt:existing?.lastTestAt??null,lastDay:existing?.lastDay??null,
+          ...(existing?.reminderSummary?{reminderSummary:existing.reminderSummary}:{})})
         if (migrating) tx.delete(legacy)
         return 'ok'
       })
       if (outcome==='duplicate') return error(res,409,'Bu tarayıcı aboneliği başka bir cihaz anahtarına bağlı.')
       if (outcome==='limited') return error(res,429,'Yeni cihaz kayıt sınırına ulaşıldı. Daha sonra tekrar dene.')
       return res.json({ok:true})
+    }
+    if (b.action==='summary') {
+      const summary=cleanReminderSummary(b.summary)
+      if (!summary) return error(res,400,'Çalışma özeti geçersiz.')
+      const ok=await db.runTransaction(tx=>updateReminderSummary(tx,device,legacy,hash,summary))
+      return ok?res.json({ok:true}):error(res,403,'Cihaz eşleştirilmemiş.')
     }
     if (!['unsubscribe','test','status'].includes(b.action)) return error(res,400,'Bilinmeyen işlem.')
     const result=await db.runTransaction(async tx=>{
@@ -121,14 +128,15 @@ export const dispatchIngilizceReminders=onSchedule({...base,
   const today=turkeyDay(new Date())
   const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',hour:'2-digit',hourCycle:'h23'}).format(new Date()))
   const summary=(await db.collection('studyControl').doc('catalog').get()).data()?.summary
-  if(hour!==19&&hour!==summary?.hour)return
   const snapshot=await devices.limit(MAX_DEVICES).get()
   for (let i=0;i<snapshot.docs.length;i+=5) {
     const results=await Promise.allSettled(snapshot.docs.slice(i,i+5).map(async entry=>{
+      const initial=entry.data()
+      if(!canDispatch(initial.lastDay,today)||!deviceReminder(initial,summary,today,hour))return
       const data=await db.runTransaction(async tx=>{
         const snap=await tx.get(entry.ref)
         if (!snap.exists || !canDispatch(snap.data().lastDay,today)) return null
-        const body=reminder(snap.data().coach?summary:null,today,hour)
+        const body=deviceReminder(snap.data(),summary,today,hour)
         if(!body)return null
         tx.update(entry.ref,{lastDay:today})
         return {...snap.data(),body}
