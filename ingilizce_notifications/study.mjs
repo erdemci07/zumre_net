@@ -1,3 +1,4 @@
+import {issue,redeem,device,journal,validLog,validSummary} from './coach.mjs'
 import { digest, matchesSecret, validToken } from './rules.mjs'
 export const MAX_BYTES=4_000_000
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
@@ -112,27 +113,43 @@ export function studyHandler(db,secret){
  res.set('Access-Control-Allow-Headers','Authorization, Content-Type')
  if(req.method==='OPTIONS')return res.status(204).end()
  if(req.method!=='POST')return res.status(405).json({error:'Yöntem desteklenmiyor.'})
- if(!authorized(req.get('authorization'),secret.value()))return res.status(401).json({error:'Erişim anahtarı geçersiz.'})
  const b=req.body
- if(!b||Buffer.byteLength(JSON.stringify(b))>MAX_BYTES+150_000||!validRequest(b))return res.status(400).json({error:'Geçersiz çalışma verisi.'})
+ const key=secret.value(),auth=req.get('authorization')
+ const owner=authorized(auth,key)
+ const invite=db.collection('studyControl').doc('invite')
  try{
+ if(b?.op==='redeem'){
+ const result=await redeem(db,invite,key,b.code)
+ return result?res.json(result):res.status(401).json({error:'Davet geçersiz veya süresi doldu.'})
+ }
+ if(!owner&&!device(auth,key))return res.status(401).json({error:'Yetki geçersiz.'})
+ if(b?.op==='invite'&&owner)return res.json(await issue(invite,key))
+ if(!b||Buffer.byteLength(JSON.stringify(b))>MAX_BYTES+350000||!validRequest(b)||
+ (b.events!==undefined&&!validLog(b))||(b.summary!==undefined&&!validSummary(b.summary)))return res.status(400).json({error:'Geçersiz çalışma verisi.'})
  const result=await db.runTransaction(async tx=>{
  const m=await tx.get(meta), p=await tx.get(progress)
  let revision=m.data()?.revision??0
  const old=p.data()??{}
  const next=mergeProgress(old,b)
  let pack, writes=[]
- if(b.pack||b.revision!==revision){
+ let delta
+ const catalog=m.data()??{}
+ if(b.partial===true&&!b.pack&&b.revision>0&&b.revision===revision-1&&catalog.ids?.length){
+ delta=[]
+ for(const id of catalog.ids)delta.push((await tx.get(collection.doc(id))).data())
+ }else if(b.pack||b.revision!==revision){
  const docs=await tx.get(collection.limit(473))
  const merged=mergeQuestions(docs.docs.map(d=>d.data()),b.pack?.questions??[])
  pack=merged.pack;writes=merged.writes
  }
+ const log=await journal(db,tx,catalog,b)
+ if(b.summary&&!log.more&&!log.events?.length&&stable(catalog.summary)!==stable(b.summary))tx.set(meta,{summary:b.summary},{merge:true})
  if(writes.length){
  for(const q of writes)tx.set(collection.doc(q.id),q)
- revision++;tx.set(meta,{revision})
+ revision++;tx.set(meta,{revision,ids:writes.length<=40?writes.map(q=>q.id):[]},{merge:true})
  }
  if(stable({attempts:old.attempts??{},days:old.days??{}})!==stable(next))tx.set(progress,next)
- return {revision,...next,...(pack!==undefined?{pack}:{})}
+ return {revision,...log,...(delta?{delta}:{}),...next,...(pack!==undefined?{pack}:{})}
  })
  return res.json(result)
  }catch(e){
